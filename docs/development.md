@@ -26,12 +26,56 @@ cd backend
 uv sync --locked
 uv run --locked ruff check .
 uv run --locked mypy app
-HANDOS_TEST_DATABASE_URL=postgresql+psycopg://handos:handos_local@127.0.0.1:5432/handos uv run --locked pytest --cov=app
+HANDOS_TEST_DATABASE_URL=postgresql+psycopg://handos_runtime:handos_runtime_local@127.0.0.1:5432/handos uv run --locked pytest --cov=app
 ```
 
-For a native run with an equivalent PostgreSQL instance, set `DATABASE_URL` in
-the root `.env` or export it, then run `uv run --locked alembic upgrade head`
-and `uv run --locked uvicorn app.main:create_app --factory --no-access-log`
-from `backend/`. The local database role can install extensions. A hosted
-environment should preinstall pgvector or grant that privilege only to the
-migration identity.
+## Database roles
+
+Compose initializes a restricted `handos_runtime` login on a new volume and runs
+Alembic with the migration identity. If reusing a Stage 1 development volume,
+provision the role before bringing up the migration and API services:
+
+```sh
+docker compose up -d db
+docker compose exec -T db sh /docker-entrypoint-initdb.d/01-runtime-role.sh
+docker compose up --build
+```
+
+For native PostgreSQL, install pgvector, create a restricted login named
+`handos_runtime` with the same attributes as the init script, and run Alembic with
+the migration owner's `DATABASE_URL`. Start Uvicorn with the runtime login's URL.
+Run these commands from `backend/`:
+
+```sh
+DATABASE_URL="$HANDOS_MIGRATION_URL" uv run --locked alembic upgrade head
+DATABASE_URL="$HANDOS_RUNTIME_URL" uv run --locked uvicorn app.main:create_app --factory --no-access-log
+```
+
+Keep migrations explicit while tables are defined in SQL. Use a migration role
+that owns the schema and can grant the runtime role the permissions in the
+migrations. Preinstall pgvector when the migration role cannot create it.
+
+## Identity and organizations
+
+Set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` together for one trusted
+issuer. Configure the provider to issue RS256-signed API access tokens with an
+immutable subject, the API audience, and, for invitation redemption, an email
+and the boolean `email_verified` claim. Use an audience reserved for the API.
+Treat changing the issuer as a user identity migration.
+
+All organization routes require a bearer access token.
+
+| Method and path under `/api/v1` | Access |
+| --- | --- |
+| POST /organizations | Register a workspace and become its owner |
+| GET /organizations | List your memberships, with limit and offset |
+| GET /organizations/{organization_id} | Select a workspace where you have a membership |
+| POST /organizations/{organization_id}/invitations | Owners invite admins or members. Admins invite members |
+| POST /organizations/{organization_id}/invitations/accept | Redeem the token with the matching verified email |
+
+The client selects the tenant with the organization ID in each request. The
+server verifies membership and sets the tenant for the current database
+transaction. The invitation endpoint returns the token once. Share it privately
+with the intended recipient. It expires in seven days and is consumed atomically
+with membership creation. Existing roles are preserved when a member redeems
+another invitation.
