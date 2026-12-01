@@ -3,7 +3,7 @@ import subprocess
 import sys
 from datetime import datetime
 from io import StringIO
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import CurrentIdentity
-from app.document_worker import DOCX_MEDIA, MAX_BINARY_BYTES
+from app.document_worker import DOCX_MEDIA, MAX_BINARY_BYTES, XLSX_MEDIA
 from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
@@ -54,12 +54,14 @@ MediaType = Literal[
     "text/csv",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 ]
 EXTENSIONS: dict[MediaType, str] = {
     "text/plain": "txt",
     "text/csv": "csv",
     "application/pdf": "pdf",
     DOCX_MEDIA: "docx",
+    XLSX_MEDIA: "xlsx",
 }
 
 
@@ -115,10 +117,9 @@ async def read_upload(
     media_type = (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
     )
-    if media_type not in ("text/plain", "text/csv", "application/pdf", DOCX_MEDIA):
-        raise HTTPException(415, "Expected UTF-8 plain text, CSV, PDF, or DOCX")
-    media_type = cast(MediaType, media_type)
-    binary = media_type in ("application/pdf", DOCX_MEDIA)
+    if media_type not in EXTENSIONS:
+        raise HTTPException(415, "Expected UTF-8 plain text, CSV, PDF, DOCX, or XLSX")
+    binary = media_type not in ("text/plain", "text/csv")
     limit = MAX_BINARY_BYTES if binary else MAX_UPLOAD_BYTES
     payload = bytearray()
     async for chunk in request.stream():

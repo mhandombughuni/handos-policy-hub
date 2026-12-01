@@ -1,4 +1,4 @@
-"""Read a bounded PDF or DOCX from stdin and write its searchable text to stdout."""
+"""Extract searchable text from a bounded document supplied on stdin."""
 
 import resource
 import sys
@@ -94,6 +94,82 @@ def extract_docx(payload: bytes) -> bytes:
     return bytes(output)
 
 
+XLSX_MEDIA: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+XLSX_MAIN_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+)
+MAX_WORKBOOK_EXPANDED_BYTES = 16 * 1024 * 1024
+MAX_WORKSHEETS = 32
+MAX_WORKBOOK_CELLS = 50_000
+MAX_WORKBOOK_ROWS = 10_000
+MAX_WORKSHEET_COLUMNS = 256
+
+
+def validate_workbook_package(payload: bytes) -> None:
+    with ZipFile(BytesIO(payload)) as archive:
+        members = archive.infolist()
+        if len(members) != len({member.filename for member in members}):
+            raise ValueError("Duplicate Excel package entries")
+        if sum(member.file_size for member in members) > MAX_WORKBOOK_EXPANDED_BYTES:
+            raise ValueError("Expanded workbook exceeds the extraction limit")
+        declarations = read_xml(archive, "[Content_Types].xml")
+        if declarations.tag != f"{CONTENT_TYPES}Types" or not any(
+            part.get("ContentType") == XLSX_MAIN_TYPE
+            for part in declarations.findall(f"{CONTENT_TYPES}Override")
+        ):
+            raise ValueError("Missing supported Excel workbook part")
+
+
+def append_workbook_text(output: bytearray, value: str) -> None:
+    encoded = value.replace("\x00", "").encode("utf-8")
+    if len(output) + len(encoded) + 1 > MAX_TEXT_BYTES:
+        raise ValueError("Extracted text exceeds the index limit")
+    output.extend(encoded)
+    output.append(10)
+
+
+def extract_xlsx(payload: bytes) -> bytes:
+    from openpyxl import load_workbook  # type: ignore[import-untyped]
+
+    validate_workbook_package(payload)
+    workbook = load_workbook(
+        BytesIO(payload),
+        read_only=True,
+        data_only=True,
+        keep_links=False,
+    )
+    try:
+        if len(workbook.sheetnames) > MAX_WORKSHEETS:
+            raise ValueError("Workbook contains too many sheets")
+        output = bytearray()
+        row_count = 0
+        cell_count = 0
+        has_values = False
+        for sheet in workbook.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            append_workbook_text(output, sheet.title)
+            sheet.reset_dimensions()
+            for row in sheet.iter_rows(values_only=True):
+                row_count += 1
+                cell_count += len(row)
+                if (
+                    row_count > MAX_WORKBOOK_ROWS
+                    or cell_count > MAX_WORKBOOK_CELLS
+                    or len(row) > MAX_WORKSHEET_COLUMNS
+                ):
+                    raise ValueError("Workbook exceeds row or cell limits")
+                line = " ".join(str(cell) for cell in row if cell is not None)
+                if line.strip():
+                    append_workbook_text(output, line)
+                    has_values = True
+        if not has_values:
+            raise ValueError("No searchable values in visible worksheets")
+        return bytes(output)
+    finally:
+        workbook.close()
+
+
 def main() -> int:
     resource.setrlimit(resource.RLIMIT_CPU, (4, 5))
     if sys.platform.startswith("linux"):
@@ -103,9 +179,11 @@ def main() -> int:
         payload = sys.stdin.buffer.read(MAX_BINARY_BYTES + 1)
         if len(payload) > MAX_BINARY_BYTES:
             return 1
-        extract = {"application/pdf": extract_pdf, DOCX_MEDIA: extract_docx}[
-            sys.argv[1]
-        ]
+        extract = {
+            "application/pdf": extract_pdf,
+            DOCX_MEDIA: extract_docx,
+            XLSX_MEDIA: extract_xlsx,
+        }[sys.argv[1]]
         extracted = extract(payload)
     except Exception:
         # Parser errors can include data from the upload.

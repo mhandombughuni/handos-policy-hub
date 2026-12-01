@@ -16,5 +16,6 @@
 | 11 | CSV document ingestion | Validated CSV uploads are searchable and downloadable under existing version and permission rules |
 | 12 | PDF document ingestion | Searchable PDFs are indexed and preserved under existing version and permission rules |
 | 13 | Word document ingestion | DOCX paragraphs and table cells are searchable and originals remain protected by version-level access rules |
+| 14 | Excel workbook ingestion | XLSX values are searchable and original workbooks follow existing version and access rules |
 
 Later milestones expand institutional knowledge, evidence, funding, and scenario modeling and add governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.

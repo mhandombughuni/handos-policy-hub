@@ -108,8 +108,7 @@ from search. Existing versions remain `text/plain`.
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. The API stores document content and originals in PostgreSQL. Excel workbook ingestion, retention controls, semantic search, and AI retrieval
-are future work.
+synthetic documents during development. The API stores document content and originals in PostgreSQL. Retention controls, semantic search, and AI retrieval are future work.
 
 ### PDF uploads
 
@@ -136,6 +135,23 @@ limits, a Linux address-space limit, and a concurrency cap per API process.
 The Word parser reads only the content-type declarations and main document XML
 from the archive. It bounds each XML part and rejects DTDs using
 [defusedxml](https://github.com/tiran/defusedxml).
+
+### Excel uploads
+
+Send a standard unencrypted `.xlsx` as a raw upload with
+`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`. The API
+indexes visible worksheet names and cell values. Formula cells contribute
+their cached values when present. The extraction process neither calculates
+formulas nor follows external workbook links. Hidden worksheets are excluded
+from search. The downloaded workbook is the unchanged original, including
+any hidden sheets or formulas it contains.
+
+Workbook limits are 2 MiB uploaded, 16 MiB expanded, 32 sheets, 10,000 rows,
+256 columns per row, 50,000 cell positions, and 256 KiB of extracted text.
+Row and cell limits apply across visible sheets. Workbooks need at least one
+searchable value in a visible sheet. Legacy `.xls` and macro-enabled `.xlsm`
+formats are outside this increment. Excel shares the bounded extraction
+worker and uses [openpyxl in read-only mode](https://openpyxl.readthedocs.io/en/stable/optimized.html).
 
 ### Document access
 

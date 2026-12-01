@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import pytest
 from conftest import AUDIENCE, ISSUER
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 from pydantic import SecretStr
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -359,6 +360,50 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
         )
         assert download.content == original_docx
         assert client.get(f"{versions}/5", headers=bearer(reader)).status_code == 404
+
+        workbook_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        excel_headers = {**headers(owner), "Content-Type": workbook_type}
+        assert (
+            client.post(
+                versions,
+                headers=excel_headers,
+                content=original_docx,
+            ).status_code
+            == 422
+        )
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Fisheries"
+        sheet.append(["Indicator", "Value"])
+        sheet.append(["Restocking", 42])
+        sheet["C2"] = '="FormulaSourceSentinel"'
+        workbook.create_sheet("HiddenSentinel").sheet_state = "hidden"
+        workbook["HiddenSentinel"]["A1"] = "HiddenCellSentinel"
+        output = BytesIO()
+        workbook.save(output)
+        original_workbook = output.getvalue()
+        imported = client.post(
+            versions, headers=excel_headers, content=original_workbook
+        )
+        assert imported.status_code == 201
+        assert imported.json()["media_type"] == workbook_type
+        assert imported.json()["version"] == 6
+        for term in ("fisheries", "restocking", "42"):
+            results = client.get(f"{docs}?q={term}", headers=bearer(owner)).json()
+            assert results[0]["version"] == 6
+            assert client.get(f"{docs}?q={term}", headers=bearer(reader)).json() == []
+        for term in ("formulasourcesentinel", "hiddensentinel", "hiddencellsentinel"):
+            assert client.get(f"{docs}?q={term}", headers=bearer(owner)).json() == []
+        download = client.get(f"{versions}/6", headers=bearer(owner))
+        assert download.headers["content-type"] == workbook_type
+        assert (
+            download.headers["content-disposition"]
+            == 'attachment; filename="document.xlsx"'
+        )
+        assert download.content == original_workbook
+        assert client.get(f"{versions}/6", headers=bearer(reader)).status_code == 404
 
         with app.state.engine.begin() as connection:
             assert (
