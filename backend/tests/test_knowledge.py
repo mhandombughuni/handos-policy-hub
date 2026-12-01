@@ -1,6 +1,7 @@
 import os
 from io import BytesIO
 from uuid import uuid4
+from zipfile import ZipFile
 
 import pytest
 from conftest import AUDIENCE, ISSUER
@@ -35,6 +36,35 @@ def make_text_pdf():
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
+
+
+def make_docx(body=None):
+    archive = BytesIO()
+    word_main = (
+        "application/vnd.openxmlformats-officedocument"
+        ".wordprocessingml.document.main+xml"
+    )
+    with ZipFile(archive, "w") as docx:
+        docx.writestr(
+            "[Content_Types].xml",
+            f"""
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Override PartName="/word/document.xml"
+                ContentType="{word_main}" />
+            </Types>
+        """,
+        )
+        if body is None:
+            body = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:r><w:t>Synthetic aquaculture plan</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Tilapia</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+              </w:body>
+            </w:document>
+            """
+        docx.writestr("word/document.xml", body)
+    return archive.getvalue()
 
 
 def test_document_upload_versions_and_tenant_scoping(signed_token):
@@ -287,6 +317,48 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
         )
         assert pdf_download.content == pdf_content
         assert client.get(f"{versions}/4", headers=bearer(reader)).status_code == 404
+
+        word_type = "application/vnd.openxmlformats-officedocument"
+        word_type += ".wordprocessingml.document"
+        word_headers = {**headers(owner), "Content-Type": word_type}
+        assert (
+            client.post(
+                versions,
+                headers=word_headers,
+                content=b"bad ZIP",
+            ).status_code
+            == 422
+        )
+        forbidden_docx = make_docx("<!DOCTYPE document><document />")
+        assert (
+            client.post(
+                versions,
+                headers=word_headers,
+                content=forbidden_docx,
+            ).status_code
+            == 422
+        )
+        original_docx = make_docx()
+        imported = client.post(versions, headers=word_headers, content=original_docx)
+        assert imported.status_code == 201
+        assert imported.json()["media_type"] == word_type
+        assert imported.json()["version"] == 5
+        for term in ("aquaculture", "tilapia"):
+            assert (
+                client.get(f"{docs}?q={term}", headers=bearer(owner)).json()[0][
+                    "version"
+                ]
+                == 5
+            )
+            assert client.get(f"{docs}?q={term}", headers=bearer(reader)).json() == []
+        download = client.get(f"{versions}/5", headers=bearer(owner))
+        assert download.headers["content-type"] == word_type
+        assert (
+            download.headers["content-disposition"]
+            == 'attachment; filename="document.docx"'
+        )
+        assert download.content == original_docx
+        assert client.get(f"{versions}/5", headers=bearer(reader)).status_code == 404
 
         with app.state.engine.begin() as connection:
             assert (

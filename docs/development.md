@@ -108,8 +108,8 @@ from search. Existing versions remain `text/plain`.
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. The API stores document content and originals in PostgreSQL. Word and Excel workbook
-ingestion, retention controls, semantic search, and AI retrieval are future work.
+synthetic documents during development. The API stores document content and originals in PostgreSQL. Excel workbook ingestion, retention controls, semantic search, and AI retrieval
+are future work.
 
 ### PDF uploads
 
@@ -119,9 +119,23 @@ returns the unchanged PDF as an attachment when the version is downloaded.
 PDFs need a searchable text layer. Encrypted files and image-only scans are
 rejected. OCR is outside this increment.
 
-The API uses a separate process with a wall-clock limit, a CPU limit, and a
-Linux address-space limit. It caps concurrent PDF workers per API process and
-uses [pypdf's BSD-3-Clause license](https://github.com/py-pdf/pypdf/blob/main/LICENSE).
+The PDF parser is [pypdf](https://github.com/py-pdf/pypdf/blob/main/LICENSE),
+licensed under BSD-3-Clause.
+
+### Word uploads
+
+Send an unencrypted `.docx` as a raw upload with
+`application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
+The 2 MiB upload limit and 256 KiB extracted UTF-8 limit also apply to Word.
+Search indexes paragraphs and table-cell text from the document body. The API
+returns the original file as a `.docx` attachment. Headers, footers, embedded
+files, and legacy `.doc` files are outside this increment.
+
+PDF and Word share a separate extraction process with wall-clock and CPU
+limits, a Linux address-space limit, and a concurrency cap per API process.
+The Word parser reads only the content-type declarations and main document XML
+from the archive. It bounds each XML part and rejects DTDs using
+[defusedxml](https://github.com/tiran/defusedxml).
 
 ### Document access
 

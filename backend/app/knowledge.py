@@ -3,7 +3,7 @@ import subprocess
 import sys
 from datetime import datetime
 from io import StringIO
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import CurrentIdentity
-from app.pdf_worker import MAX_PDF_BYTES
+from app.document_worker import DOCX_MEDIA, MAX_BINARY_BYTES
 from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
@@ -49,11 +49,17 @@ class Reader(BaseModel):
     subject: Subject
 
 
-MediaType = Literal["text/plain", "text/csv", "application/pdf"]
+MediaType = Literal[
+    "text/plain",
+    "text/csv",
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+]
 EXTENSIONS: dict[MediaType, str] = {
     "text/plain": "txt",
     "text/csv": "csv",
     "application/pdf": "pdf",
+    DOCX_MEDIA: "docx",
 }
 
 
@@ -75,10 +81,10 @@ def validate_csv(content: str) -> None:
         raise HTTPException(422, "Malformed CSV") from None
 
 
-def parse_pdf(payload: bytes) -> str:
+def parse_document(media_type: MediaType, payload: bytes) -> str:
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "app.pdf_worker"],
+            [sys.executable, "-m", "app.document_worker", media_type],
             input=payload,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -89,7 +95,7 @@ def parse_pdf(payload: bytes) -> str:
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise HTTPException(
             422,
-            "PDF is unreadable, exceeds extraction limits, or lacks searchable text",
+            "Document is unreadable, exceeds limits, or lacks searchable text",
         ) from None
     return result.stdout.decode("utf-8")
 
@@ -109,18 +115,20 @@ async def read_upload(
     media_type = (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
     )
-    if media_type not in ("text/plain", "text/csv", "application/pdf"):
-        raise HTTPException(415, "Expected UTF-8 plain text, CSV, or PDF")
-    limit = MAX_PDF_BYTES if media_type == "application/pdf" else MAX_UPLOAD_BYTES
+    if media_type not in ("text/plain", "text/csv", "application/pdf", DOCX_MEDIA):
+        raise HTTPException(415, "Expected UTF-8 plain text, CSV, PDF, or DOCX")
+    media_type = cast(MediaType, media_type)
+    binary = media_type in ("application/pdf", DOCX_MEDIA)
+    limit = MAX_BINARY_BYTES if binary else MAX_UPLOAD_BYTES
     payload = bytearray()
     async for chunk in request.stream():
         if len(payload) + len(chunk) > limit:
             raise HTTPException(413, f"Document exceeds {limit // 1024} KiB")
         payload.extend(chunk)
-    if media_type == "application/pdf":
+    if binary:
         original = bytes(payload)
-        async with request.app.state.pdf_workers:
-            extracted = await run_in_threadpool(parse_pdf, original)
+        async with request.app.state.document_workers:
+            extracted = await run_in_threadpool(parse_document, media_type, original)
         return DocumentUpload(
             content=extracted,
             media_type=media_type,
