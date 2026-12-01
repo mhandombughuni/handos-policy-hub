@@ -84,7 +84,7 @@ another invitation.
 
 The private document API is under `/api/v1/organizations/{organization_id}/documents`.
 All requests use the organization bearer token flow. Owners and admins upload
-documents, and all organization members can list, search, and download them.
+documents. Members can list, search, and download documents they can read.
 
 | Method and path relative to the document collection | Behavior |
 | --- | --- |
@@ -102,8 +102,25 @@ The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
 synthetic documents during development. This increment stores bounded text in
-PostgreSQL. File parsers, document-specific sharing, retention controls,
-semantic search, and AI retrieval are future work.
+PostgreSQL. File parsers, retention controls, semantic search, and AI retrieval are future work.
+
+### Document access
+
+Documents are organization-readable by default, including documents migrated from
+earlier stages. Owners and admins can set `restricted=true` when uploading or
+PUT `{"restricted": true}` to `/{document_id}/visibility` later. Restricted
+documents remain visible to owners and admins. Other members need an explicit
+read grant to discover or download any version of the document.
+
+- GET `/{document_id}/readers` lists grants with optional `limit` and `offset`.
+- PUT `/{document_id}/readers` with `{"subject": "<OIDC subject>"}` adds an
+  idempotent grant for an existing member of this organization.
+- DELETE `/{document_id}/readers?subject=<OIDC subject>` revokes that grant.
+
+Only owners and admins manage grants. Grants persist when a document becomes
+organization-readable again, and take effect when it is restricted. To
+withdraw a grant, remove it explicitly. Downgrading migration 0009 removes
+this feature and restores organization-wide access.
 
 ## Programs and results indicators
 

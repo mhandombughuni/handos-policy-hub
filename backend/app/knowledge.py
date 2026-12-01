@@ -2,11 +2,14 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import PlainTextResponse
+from psycopg.errors import ForeignKeyViolation
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
+from app.auth import CurrentIdentity
 from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
@@ -18,11 +21,35 @@ Title = Annotated[
 ]
 
 
+WRITE = [Depends(require_editor)]
+Subject = Annotated[
+    str, StringConstraints(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
+]
+READ_ACCESS = """
+    (
+        NOT d.restricted OR :editor OR EXISTS (
+            SELECT 1 FROM document_readers r
+            WHERE r.organization_id = d.organization_id
+              AND r.document_id = d.id AND r.subject = :subject
+        )
+    )
+"""
+
+
+class Visibility(BaseModel):
+    restricted: bool
+
+
+class Reader(BaseModel):
+    subject: Subject
+
+
 class Document(BaseModel):
     id: UUID
     title: str
     version: int
     created_at: datetime
+    restricted: bool
 
 
 async def read_upload(
@@ -63,6 +90,7 @@ def store_version(
     version: int,
     title: str,
     content: str,
+    restricted: bool,
 ) -> Document:
     created_at = session.execute(
         text("""
@@ -77,7 +105,13 @@ def store_version(
             "content": content,
         },
     ).scalar_one()
-    return Document(id=document_id, title=title, version=version, created_at=created_at)
+    return Document(
+        id=document_id,
+        title=title,
+        version=version,
+        created_at=created_at,
+        restricted=restricted,
+    )
 
 
 @router.post("", status_code=201, openapi_extra=UPLOAD_SCHEMA)
@@ -86,24 +120,34 @@ def create_document(
     content: Upload,
     organization: Tenant,
     session: Database,
+    restricted: bool = False,
 ) -> Document:
     if "\x00" in title:
         raise HTTPException(422, "Title must not contain null bytes")
     document_id = uuid4()
     session.execute(
         text(
-            "INSERT INTO documents (organization_id, id, title) "
-            "VALUES (:org, :id, :title)"
+            "INSERT INTO documents (organization_id, id, title, restricted) "
+            "VALUES (:org, :id, :title, :restricted)"
         ),
-        {"org": organization.id, "id": document_id, "title": title},
+        {
+            "org": organization.id,
+            "id": document_id,
+            "title": title,
+            "restricted": restricted,
+        },
     )
-    return store_version(session, organization.id, document_id, 1, title, content)
+    return store_version(
+        session, organization.id, document_id, 1, title, content, restricted
+    )
 
 
 @router.get("")
 def list_documents(
     organization: Tenant,
+    identity: CurrentIdentity,
     session: Database,
+    response: Response,
     q: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -113,16 +157,24 @@ def list_documents(
     search = "AND v.search_vector @@ plainto_tsquery('simple', :query)" if q else ""
     rows = session.execute(
         text(f"""
-            SELECT d.id, d.title, v.version, v.created_at
+            SELECT d.id, d.title, v.version, v.created_at, d.restricted
             FROM documents d JOIN document_versions v
                 ON v.organization_id = d.organization_id AND v.document_id = d.id
                    AND v.version = d.current_version
-            WHERE d.organization_id = :organization {search}
+            WHERE d.organization_id = :organization AND {READ_ACCESS} {search}
             ORDER BY v.created_at DESC, d.id
             LIMIT :limit OFFSET :offset
         """),
-        {"organization": organization.id, "query": q, "limit": limit, "offset": offset},
+        {
+            "organization": organization.id,
+            "query": q,
+            "limit": limit,
+            "offset": offset,
+            "editor": organization.role in ("owner", "admin"),
+            "subject": identity.subject,
+        },
     ).mappings()
+    response.headers["Cache-Control"] = "no-store"
     return [Document.model_validate(dict(row)) for row in rows]
 
 
@@ -137,14 +189,20 @@ def append_version(
         text("""
             UPDATE documents SET current_version = current_version + 1
             WHERE organization_id = :organization AND id = :id
-            RETURNING title, current_version
+            RETURNING title, current_version, restricted
         """),
         {"organization": organization.id, "id": document_id},
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "Document not found")
     return store_version(
-        session, organization.id, document_id, row.current_version, row.title, content
+        session,
+        organization.id,
+        document_id,
+        row.current_version,
+        row.title,
+        content,
+        row.restricted,
     )
 
 
@@ -154,14 +212,23 @@ def read_version(
     version: Annotated[int, Path(ge=1, le=2147483647)],
     organization: Tenant,
     session: Database,
+    identity: CurrentIdentity,
 ) -> PlainTextResponse:
     content = session.execute(
-        text("""
-            SELECT content FROM document_versions
-            WHERE organization_id = :organization AND document_id = :id
-              AND version = :version
+        text(f"""
+            SELECT v.content FROM document_versions v
+            JOIN documents d
+                ON d.organization_id = v.organization_id AND d.id = v.document_id
+            WHERE d.organization_id = :organization AND d.id = :id
+              AND v.version = :version AND {READ_ACCESS}
         """),
-        {"organization": organization.id, "id": document_id, "version": version},
+        {
+            "organization": organization.id,
+            "id": document_id,
+            "version": version,
+            "editor": organization.role in ("owner", "admin"),
+            "subject": identity.subject,
+        },
     ).scalar_one_or_none()
     if content is None:
         raise HTTPException(404, "Document version not found")
@@ -173,3 +240,94 @@ def read_version(
             "Content-Disposition": 'attachment; filename="document.txt"',
         },
     )
+
+
+@router.put("/{document_id}/visibility", dependencies=WRITE)
+def change_visibility(
+    document_id: UUID,
+    body: Visibility,
+    organization: Tenant,
+    session: Database,
+) -> Visibility:
+    changed = session.scalar(
+        text("""
+        UPDATE documents SET restricted = :restricted
+        WHERE organization_id = :org AND id = :id RETURNING id
+    """),
+        {"org": organization.id, "id": document_id, "restricted": body.restricted},
+    )
+    if changed is None:
+        raise HTTPException(404, "Document not found")
+    return body
+
+
+def reader_scope(
+    document_id: UUID, organization: Tenant, session: Database
+) -> dict[str, UUID]:
+    scope = {"org": organization.id, "id": document_id}
+    exists = session.scalar(
+        text("""
+        SELECT 1 FROM documents WHERE organization_id = :org AND id = :id
+    """),
+        scope,
+    )
+    if exists is None:
+        raise HTTPException(404, "Document not found")
+    return scope
+
+
+ReaderScope = Annotated[dict[str, UUID], Depends(reader_scope)]
+
+
+@router.get("/{document_id}/readers", dependencies=WRITE)
+def list_readers(
+    scope: ReaderScope,
+    session: Database,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Reader]:
+    subjects = session.scalars(
+        text("""
+        SELECT subject FROM document_readers
+        WHERE organization_id = :org AND document_id = :id
+        ORDER BY subject LIMIT :limit OFFSET :offset
+    """),
+        {**scope, "limit": limit, "offset": offset},
+    )
+    return [Reader(subject=subject) for subject in subjects]
+
+
+@router.put("/{document_id}/readers", status_code=204, dependencies=WRITE)
+def grant_reader(body: Reader, scope: ReaderScope, session: Database) -> Response:
+    try:
+        session.execute(
+            text("""
+            INSERT INTO document_readers (organization_id, document_id, subject)
+            VALUES (:org, :id, :subject) ON CONFLICT DO NOTHING
+        """),
+            {**scope, "subject": body.subject},
+        )
+    except IntegrityError as exc:
+        if (
+            isinstance(exc.orig, ForeignKeyViolation)
+            and exc.orig.diag.constraint_name == "document_readers_membership_fk"
+        ):
+            raise HTTPException(404, "Organization member not found") from None
+        raise
+    return Response(status_code=204)
+
+
+@router.delete("/{document_id}/readers", status_code=204, dependencies=WRITE)
+def revoke_reader(
+    subject: Annotated[Subject, Query()],
+    scope: ReaderScope,
+    session: Database,
+) -> Response:
+    session.execute(
+        text("""
+        DELETE FROM document_readers
+        WHERE organization_id = :org AND document_id = :id AND subject = :subject
+    """),
+        {**scope, "subject": subject},
+    )
+    return Response(status_code=204)

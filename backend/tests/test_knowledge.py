@@ -120,6 +120,64 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
             == 404
         )
 
+        document = f"{docs}/{document_id}"
+        readers = f"{document}/readers"
+        assert (
+            client.put(
+                f"{document}/visibility",
+                headers=bearer(reader),
+                json={"restricted": True},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                f"{document}/visibility",
+                headers=bearer(owner),
+                json={"restricted": True},
+            ).status_code
+            == 200
+        )
+        assert client.get(f"{docs}?q=nutrition", headers=bearer(reader)).json() == []
+        assert client.get(f"{versions}/1", headers=bearer(reader)).status_code == 404
+        assert client.get(f"{versions}/1", headers=bearer(owner)).status_code == 200
+        assert (
+            client.put(
+                readers,
+                headers=bearer(owner),
+                json={"subject": other},
+            ).status_code
+            == 404
+        )
+        for _ in range(2):
+            assert (
+                client.put(
+                    readers,
+                    headers=bearer(owner),
+                    json={"subject": reader},
+                ).status_code
+                == 204
+            )
+        assert client.get(readers, headers=bearer(owner)).json() == [
+            {"subject": reader}
+        ]
+        assert (
+            client.get(f"{versions}/1", headers=bearer(reader)).text
+            == "Original irrigation"
+        )
+        assert client.get(f"{docs}?q=nutrition", headers=bearer(reader)).json()[0][
+            "restricted"
+        ]
+        assert (
+            client.delete(
+                readers,
+                params={"subject": reader},
+                headers=bearer(owner),
+            ).status_code
+            == 204
+        )
+        assert client.get(f"{versions}/2", headers=bearer(reader)).status_code == 404
+
         with app.state.engine.begin() as connection:
             assert (
                 connection.scalar(text("SELECT count(*) FROM document_versions")) == 0
@@ -130,6 +188,13 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
                        set_config('handos.subject', :subject, true)
             """),
                 {"org": first_id, "subject": other},
+            )
+            assert (
+                connection.scalar(text("SELECT count(*) FROM document_versions")) == 0
+            )
+            connection.execute(
+                text("SELECT set_config('handos.subject', :subject, true)"),
+                {"subject": reader},
             )
             assert (
                 connection.scalar(text("SELECT count(*) FROM document_versions")) == 0
