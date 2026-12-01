@@ -18,6 +18,7 @@ from app.evidence import router as evidence_router
 from app.funding import router as funding_router
 from app.knowledge import router as knowledge_router
 from app.policy import router as policy_router
+from app.scenarios import router as scenarios_router
 from app.tenancy import router as organizations_router
 
 logger = logging.getLogger("uvicorn.error")
@@ -111,5 +112,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(evidence_router)
     api.include_router(funding_router)
     api.include_router(policy_router)
+    api.include_router(scenarios_router)
     app.include_router(api)
     return app

@@ -167,3 +167,28 @@ or list records by newest publication date. The list accepts a case-insensitive
 `jurisdiction` filter, inclusive `published_from` and `published_through` bounds,
 and `limit` and `offset` for pagination. The register stores source references
 for staff review. Automated monitoring and alerts are future work.
+
+## Funding disruption scenarios
+
+Organization members can POST to
+`/api/v1/organizations/{organization_id}/scenarios/funding-disruption`. The
+request supplies one currency code and an ordered array of 1–20 annual
+assumptions. Each year supplies `baseline_funding` and `planned_cost` as
+nonnegative integers in the currency's minor units, each up to
+100,000,000,000,000, and `reduction_bps` from 0 to 10,000. For example:
+
+```json
+{
+  "currency": "USD",
+  "years": [{"baseline_funding": 10000, "planned_cost": 9500, "reduction_bps": 1000}]
+}
+```
+
+The example returns scenario funding of 9,000 and a scenario gap of 500.
+The calculation applies each reduction only to that year's stated funding,
+rounds retained funding to the nearest minor unit with ties rounded up, and
+calculates each gap as the positive difference between planned cost and
+available funding. The totals sum the annual values and gaps, with no surplus
+carry-forward. The endpoint assumes a single currency, unchanged stated costs
+under disruption, and no inflation adjustment or discounting. It calculates
+from the supplied assumptions and does not persist the request or result.
