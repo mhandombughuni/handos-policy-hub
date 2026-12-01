@@ -8,5 +8,6 @@
 | 3 | Institutional knowledge foundation | Tenant-scoped text uploads, immutable versions, and full-text search pass integration tests |
 | 4 | Evidence and impact foundation | Tenant-scoped programs, results indicators, and source-referenced observations pass integration tests |
 | 5 | Funding intelligence foundation | Private, sourced opportunity register with status and deadline filtering passes integration tests |
+| 6 | Policy monitoring foundation | Private policy register with source references and publication-date and jurisdiction filters passes integration tests |
 
-Later milestones expand institutional knowledge, evidence, and funding workflows and add policy monitoring, scenario modeling, governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.
+Later milestones expand institutional knowledge, evidence, and funding workflows and add scenario modeling, governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.

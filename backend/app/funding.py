@@ -3,9 +3,10 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, HttpUrl, StringConstraints, field_validator
+from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 
+from app.sources import SourceUrl
 from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
@@ -28,22 +29,9 @@ class OpportunityInput(BaseModel):
             strip_whitespace=True, min_length=1, max_length=160, pattern=r"^[^\x00]+$"
         ),
     ]
-    source_url: HttpUrl
+    source_url: SourceUrl
     deadline: date | None = None
     status: Status = "watching"
-
-    @field_validator("source_url")
-    @classmethod
-    def validate_source(cls, url: HttpUrl) -> HttpUrl:
-        if (
-            url.scheme != "https"
-            or url.username is not None
-            or url.password is not None
-        ):
-            raise ValueError("Use an HTTPS source URL without URL user information")
-        if len(str(url)) > 2048:
-            raise ValueError("Source URL must be at most 2048 characters")
-        return url
 
 
 class Opportunity(OpportunityInput):

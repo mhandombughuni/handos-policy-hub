@@ -156,3 +156,14 @@ List filters include `status`, inclusive `deadline_from` and `deadline_through`,
 records last. Date filters exclude undated records. This register supports
 staff-entered opportunities. Automated discovery, eligibility checks, and
 application workflows are outside this increment.
+
+## Policy developments
+
+The private policy register is under
+`/api/v1/organizations/{organization_id}/policy-developments`. Owners and admins
+can POST a staff-entered record with `title`, `jurisdiction`, ISO date
+`published_on`, HTTPS `source_url`, and `summary`. Members can GET a record by ID
+or list records by newest publication date. The list accepts a case-insensitive
+`jurisdiction` filter, inclusive `published_from` and `published_through` bounds,
+and `limit` and `offset` for pagination. The register stores source references
+for staff review. Automated monitoring and alerts are future work.
