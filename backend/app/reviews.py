@@ -14,7 +14,11 @@ router = APIRouter(
 )
 
 
+DraftPurpose = Literal["internal", "public"]
+
+
 class DraftInput(BaseModel):
+    purpose: DraftPurpose = "internal"
     title: Annotated[
         str,
         StringConstraints(
@@ -55,6 +59,7 @@ class Decision(DecisionInput):
 
 class DraftSummary(BaseModel):
     id: UUID
+    purpose: DraftPurpose
     title: str
     submitted_by: str
     submitted_at: datetime
@@ -76,8 +81,9 @@ def submit(
     draft_id = uuid4()
     submitted_at = session.execute(
         text("""
-        INSERT INTO review_drafts (organization_id, id, title, content, submitted_by)
-        VALUES (:org, :id, :title, :content, :subject)
+        INSERT INTO review_drafts
+            (organization_id, id, title, content, submitted_by, purpose)
+        VALUES (:org, :id, :title, :content, :subject, :purpose)
         RETURNING submitted_at
     """),
         {
@@ -104,7 +110,7 @@ def list_drafts(
 ) -> list[DraftSummary]:
     rows = session.execute(
         text("""
-        SELECT d.id, d.title, d.submitted_by, d.submitted_at, r.outcome
+        SELECT d.id, d.title, d.submitted_by, d.submitted_at, d.purpose, r.outcome
         FROM review_drafts d
         LEFT JOIN review_decisions r
             ON r.organization_id = d.organization_id AND r.draft_id = d.id
@@ -121,7 +127,7 @@ def read_draft(draft_id: UUID, organization: Tenant, session: Database) -> Draft
     row = (
         session.execute(
             text("""
-        SELECT d.id, d.title, d.content, d.submitted_by, d.submitted_at,
+        SELECT d.id, d.title, d.content, d.submitted_by, d.submitted_at, d.purpose,
                r.outcome, r.reason, r.decided_by, r.decided_at
         FROM review_drafts d
         LEFT JOIN review_decisions r

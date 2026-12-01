@@ -18,6 +18,7 @@ from app.evidence import router as evidence_router
 from app.funding import router as funding_router
 from app.knowledge import router as knowledge_router
 from app.policy import router as policy_router
+from app.publications import editorial, public
 from app.reviews import router as reviews_router
 from app.scenarios import router as scenarios_router
 from app.tenancy import router as organizations_router
@@ -115,5 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(policy_router)
     api.include_router(scenarios_router)
     api.include_router(reviews_router)
+    api.include_router(editorial)
+    api.include_router(public)
     app.include_router(api)
     return app

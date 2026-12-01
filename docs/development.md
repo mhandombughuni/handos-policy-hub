@@ -203,3 +203,22 @@ its decision. An owner or admin other than the submitter can POST an
 `/{draft_id}/decision`. The server records the actor and timestamp. A second
 decision, including a retry after a successful request, receives HTTP 409.
 These are internal reviews of immutable drafts and decisions.
+
+## Public policy briefs
+
+Submit a draft with `purpose: "public"` to request editorial review for public
+release. Drafts default to `internal`, including existing drafts. An independent
+owner or admin must approve the draft before an owner or admin can explicitly
+POST to `/api/v1/organizations/{organization_id}/review-drafts/{draft_id}/publication`.
+
+Anyone can GET `/api/v1/public/briefs` to list published titles and timestamps or
+GET `/api/v1/public/briefs/{brief_id}` for the text. The public response contains
+the brief ID, title, publication time, and, on detail requests, content. The
+publication is a snapshot of the approved draft. Publisher and reviewer
+identities remain private. A draft can be published once.
+
+An owner or admin can withdraw an active brief with DELETE
+`/api/v1/organizations/{organization_id}/publications/{brief_id}`. Withdrawal
+records the actor and time and removes the brief from subsequent public API
+responses. Public clients may have retained copies. To publish a revision,
+submit and review a new public draft.

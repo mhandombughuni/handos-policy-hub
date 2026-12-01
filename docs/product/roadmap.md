@@ -11,5 +11,6 @@
 | 6 | Policy monitoring foundation | Private policy register with source references and publication-date and jurisdiction filters passes integration tests |
 | 7 | Scenario modeling foundation | Deterministic one- to twenty-year funding disruption calculations pass numerical and authorization tests |
 | 8 | Governed workflows foundation | Internal drafts require an independent authorized reviewer and record one immutable decision |
+| 9 | Public publishing foundation | Independently approved public drafts can be explicitly published and withdrawn through an authorized API |
 
 Later milestones expand institutional knowledge, evidence, funding, and scenario modeling and add governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.
