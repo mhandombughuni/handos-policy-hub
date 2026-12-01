@@ -7,5 +7,6 @@
 | 2 | Identity and tenancy | Organizations, memberships, roles, invitations, and authorized tenant switching work with database safeguards and isolation coverage |
 | 3 | Institutional knowledge foundation | Tenant-scoped text uploads, immutable versions, and full-text search pass integration tests |
 | 4 | Evidence and impact foundation | Tenant-scoped programs, results indicators, and source-referenced observations pass integration tests |
+| 5 | Funding intelligence foundation | Private, sourced opportunity register with status and deadline filtering passes integration tests |
 
-Later milestones expand institutional knowledge and evidence workflows and add policy and funding intelligence, scenario modeling, governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.
+Later milestones expand institutional knowledge, evidence, and funding workflows and add policy monitoring, scenario modeling, governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.

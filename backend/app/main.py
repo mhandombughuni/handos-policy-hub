@@ -15,6 +15,7 @@ from app.auth import TokenVerifier
 from app.config import Settings
 from app.db import build_engine, build_session_factory, check_database
 from app.evidence import router as evidence_router
+from app.funding import router as funding_router
 from app.knowledge import router as knowledge_router
 from app.tenancy import router as organizations_router
 
@@ -107,5 +108,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(organizations_router)
     api.include_router(knowledge_router)
     api.include_router(evidence_router)
+    api.include_router(funding_router)
     app.include_router(api)
     return app

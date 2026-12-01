@@ -130,3 +130,29 @@ as strings. Use the indicator's unit for its baseline, target, and observations.
 An indicator accepts one observation per calendar date. A repeat submission
 receives HTTP 409. Use synthetic aggregates and source references during
 development.
+
+## Funding opportunity register
+
+The private register is under
+`/api/v1/organizations/{organization_id}/funding-opportunities`.
+Owners and admins create or update records. Members can read their organization's
+register.
+
+| Method | Path relative to the collection | Behavior |
+| --- | --- | --- |
+| POST | Collection root | Register a funding opportunity |
+| GET | Collection root | List opportunities with optional status and deadline filters |
+| GET | `/{opportunity_id}` | Read one opportunity |
+| PUT | `/{opportunity_id}` | Replace editable fields and retain the record ID and creation timestamp |
+
+A record requires a `title`, `funder`, and HTTPS `source_url`. Use the official
+announcement URL where available. The API stores the link as a reference.
+Use an ISO calendar date for the optional `deadline`. Tracking `status` is
+`watching` by default and can be set to `reviewing` or `archived`. On PUT, fields
+omitted from the replacement take their defaults.
+
+List filters include `status`, inclusive `deadline_from` and `deadline_through`,
+`limit`, and `offset`. Results are ordered by earliest deadline with undated
+records last. Date filters exclude undated records. This register supports
+staff-entered opportunities. Automated discovery, eligibility checks, and
+application workflows are outside this increment.
