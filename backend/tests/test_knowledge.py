@@ -1,14 +1,40 @@
 import os
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from conftest import AUDIENCE, ISSUER
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from sqlalchemy import text
 
 from app.config import Settings
 from app.main import create_app
+
+
+def make_text_pdf():
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=300)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        }
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 10 100 Td (Synthetic agroforestry report) Tj ET")
+    page[NameObject("/Contents")] = stream
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 def test_document_upload_versions_and_tenant_scoping(signed_token):
@@ -217,6 +243,50 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
             .headers["content-type"]
             .startswith("text/plain")
         )
+
+        pdf_headers = {**headers(owner), "Content-Type": "application/pdf"}
+        assert (
+            client.post(versions, headers=pdf_headers, content=b"invalid").status_code
+            == 422
+        )
+        assert (
+            client.post(
+                versions,
+                headers=pdf_headers,
+                content=b"x" * (2 * 1024 * 1024 + 1),
+            ).status_code
+            == 413
+        )
+        blank = BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=300)
+        writer.write(blank)
+        assert (
+            client.post(
+                versions, headers=pdf_headers, content=blank.getvalue()
+            ).status_code
+            == 422
+        )
+        pdf_content = make_text_pdf()
+        imported = client.post(versions, headers=pdf_headers, content=pdf_content)
+        assert imported.status_code == 201
+        assert imported.json()["media_type"] == "application/pdf"
+        assert imported.json()["version"] == 4
+        assert (
+            client.get(f"{docs}?q=agroforestry", headers=bearer(owner)).json()[0][
+                "version"
+            ]
+            == 4
+        )
+        assert client.get(f"{docs}?q=agroforestry", headers=bearer(reader)).json() == []
+        pdf_download = client.get(f"{versions}/4", headers=bearer(owner))
+        assert pdf_download.headers["content-type"] == "application/pdf"
+        assert (
+            pdf_download.headers["content-disposition"]
+            == 'attachment; filename="document.pdf"'
+        )
+        assert pdf_download.content == pdf_content
+        assert client.get(f"{versions}/4", headers=bearer(reader)).status_code == 404
 
         with app.state.engine.begin() as connection:
             assert (

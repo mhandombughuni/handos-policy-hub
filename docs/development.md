@@ -108,8 +108,20 @@ from search. Existing versions remain `text/plain`.
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. The API stores bounded text in PostgreSQL. PDF, Word, and Excel workbook
+synthetic documents during development. The API stores document content and originals in PostgreSQL. Word and Excel workbook
 ingestion, retention controls, semantic search, and AI retrieval are future work.
+
+### PDF uploads
+
+Send the original bytes with `Content-Type: application/pdf`. Each PDF can be up
+to 2 MiB and 100 pages. The API indexes up to 256 KiB of extracted UTF-8 text and
+returns the unchanged PDF as an attachment when the version is downloaded.
+PDFs need a searchable text layer. Encrypted files and image-only scans are
+rejected. OCR is outside this increment.
+
+The API uses a separate process with a wall-clock limit, a CPU limit, and a
+Linux address-space limit. It caps concurrent PDF workers per API process and
+uses [pypdf's BSD-3-Clause license](https://github.com/py-pdf/pypdf/blob/main/LICENSE).
 
 ### Document access
 

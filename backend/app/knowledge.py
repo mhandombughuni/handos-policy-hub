@@ -1,16 +1,20 @@
 import csv
+import subprocess
+import sys
 from datetime import datetime
 from io import StringIO
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from psycopg.errors import ForeignKeyViolation
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import CurrentIdentity
+from app.pdf_worker import MAX_PDF_BYTES
 from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
@@ -45,12 +49,18 @@ class Reader(BaseModel):
     subject: Subject
 
 
-MediaType = Literal["text/plain", "text/csv"]
+MediaType = Literal["text/plain", "text/csv", "application/pdf"]
+EXTENSIONS: dict[MediaType, str] = {
+    "text/plain": "txt",
+    "text/csv": "csv",
+    "application/pdf": "pdf",
+}
 
 
 class DocumentUpload(BaseModel):
     content: str
     media_type: MediaType
+    original_bytes: bytes | None = None
 
 
 def validate_csv(content: str) -> None:
@@ -63,6 +73,25 @@ def validate_csv(content: str) -> None:
             raise HTTPException(422, "CSV rows must match the header column count")
     except csv.Error:
         raise HTTPException(422, "Malformed CSV") from None
+
+
+def parse_pdf(payload: bytes) -> str:
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "app.pdf_worker"],
+            input=payload,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={},
+            timeout=6,
+            check=True,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise HTTPException(
+            422,
+            "PDF is unreadable, exceeds extraction limits, or lacks searchable text",
+        ) from None
+    return result.stdout.decode("utf-8")
 
 
 class Document(BaseModel):
@@ -80,13 +109,23 @@ async def read_upload(
     media_type = (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
     )
-    if media_type not in ("text/plain", "text/csv"):
-        raise HTTPException(415, "Expected UTF-8 plain text or CSV")
+    if media_type not in ("text/plain", "text/csv", "application/pdf"):
+        raise HTTPException(415, "Expected UTF-8 plain text, CSV, or PDF")
+    limit = MAX_PDF_BYTES if media_type == "application/pdf" else MAX_UPLOAD_BYTES
     payload = bytearray()
     async for chunk in request.stream():
-        if len(payload) + len(chunk) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Document exceeds 256 KiB")
+        if len(payload) + len(chunk) > limit:
+            raise HTTPException(413, f"Document exceeds {limit // 1024} KiB")
         payload.extend(chunk)
+    if media_type == "application/pdf":
+        original = bytes(payload)
+        async with request.app.state.pdf_workers:
+            extracted = await run_in_threadpool(parse_pdf, original)
+        return DocumentUpload(
+            content=extracted,
+            media_type=media_type,
+            original_bytes=original,
+        )
     try:
         content = payload.decode("utf-8")
     except UnicodeDecodeError:
@@ -106,7 +145,7 @@ UPLOAD_SCHEMA = {
         "required": True,
         "content": {
             media: {"schema": {"type": "string", "format": "binary"}}
-            for media in ("text/plain", "text/csv")
+            for media in EXTENSIONS
         },
     },
 }
@@ -124,8 +163,10 @@ def store_version(
     created_at = session.execute(
         text("""
             INSERT INTO document_versions
-                (organization_id, document_id, version, content, media_type)
-            VALUES (:organization, :id, :version, :content, :media_type)
+                (organization_id, document_id, version, content,
+                 media_type, original_bytes)
+            VALUES (:organization, :id, :version, :content,
+                    :media_type, :original_bytes)
             RETURNING created_at
         """),
         {
@@ -251,7 +292,7 @@ def read_version(
 ) -> Response:
     row = session.execute(
         text(f"""
-            SELECT v.content, v.media_type FROM document_versions v
+            SELECT v.content, v.media_type, v.original_bytes FROM document_versions v
             JOIN documents d
                 ON d.organization_id = v.organization_id AND d.id = v.document_id
             WHERE d.organization_id = :organization AND d.id = :id
@@ -267,9 +308,9 @@ def read_version(
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "Document version not found")
-    extension = "csv" if row.media_type == "text/csv" else "txt"
+    extension = EXTENSIONS[row.media_type]
     return Response(
-        row.content,
+        row.original_bytes if row.original_bytes is not None else row.content,
         media_type=row.media_type,
         headers={
             "Cache-Control": "no-store",
