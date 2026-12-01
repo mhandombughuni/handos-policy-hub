@@ -7,7 +7,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 
-from app.tenancy import Database, Tenant
+from app.tenancy import Database, Tenant, require_editor
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/documents", tags=["knowledge"]
@@ -23,11 +23,6 @@ class Document(BaseModel):
     title: str
     version: int
     created_at: datetime
-
-
-def require_editor(organization: Tenant) -> None:
-    if organization.role not in ("owner", "admin"):
-        raise HTTPException(403, "Insufficient organization permissions")
 
 
 async def read_upload(

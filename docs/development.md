@@ -104,3 +104,29 @@ are added in the same transaction that updates the current version. Use
 synthetic documents during development. This increment stores bounded text in
 PostgreSQL. File parsers, document-specific sharing, retention controls,
 semantic search, and AI retrieval are future work.
+
+## Programs and results indicators
+
+The private evidence API is under `/api/v1/organizations/{organization_id}/programs`.
+Owners and admins create records. Organization members can list them. Each list
+supports `limit` and `offset`.
+
+| Method | Path relative to the program collection | Request or filter |
+| --- | --- | --- |
+| POST | Collection root | Program `name` |
+| GET | Collection root | Pagination |
+| POST | `/{program_id}/indicators` | `name`, `result_level`, `unit`, and optional `baseline` and `target` |
+| GET | `/{program_id}/indicators` | Optional `result_level` filter and pagination |
+| POST | `/{program_id}/indicators/{indicator_id}/observations` | `observed_on` as an ISO calendar date, `value`, and a `source` reference |
+| GET | `/{program_id}/indicators/{indicator_id}/observations` | Pagination, newest dates first |
+
+The supported results levels are `input`, `activity`, `output`, `outcome`, and
+`impact`. An indicator records what the program measures. Establishing whether
+the program caused the result requires a separate evaluation design.
+
+Send decimal values as strings to preserve precision across clients. Values
+support up to 14 digits before and six after the decimal point and are returned
+as strings. Use the indicator's unit for its baseline, target, and observations.
+An indicator accepts one observation per calendar date. A repeat submission
+receives HTTP 409. Use synthetic aggregates and source references during
+development.

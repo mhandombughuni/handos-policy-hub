@@ -104,6 +104,11 @@ def active_organization(
 Tenant = Annotated[Organization, Depends(active_organization)]
 
 
+def require_editor(organization: Tenant) -> None:
+    if organization.role not in ("owner", "admin"):
+        raise HTTPException(403, "Insufficient organization permissions")
+
+
 @router.post("", status_code=201)
 def register(
     body: Registration, identity: CurrentIdentity, session: Database
