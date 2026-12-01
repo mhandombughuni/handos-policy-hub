@@ -1,9 +1,10 @@
+import csv
 from datetime import datetime
-from typing import Annotated
+from io import StringIO
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
-from fastapi.responses import PlainTextResponse
 from psycopg.errors import ForeignKeyViolation
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
@@ -44,20 +45,43 @@ class Reader(BaseModel):
     subject: Subject
 
 
+MediaType = Literal["text/plain", "text/csv"]
+
+
+class DocumentUpload(BaseModel):
+    content: str
+    media_type: MediaType
+
+
+def validate_csv(content: str) -> None:
+    rows = csv.reader(StringIO(content.removeprefix("\ufeff"), newline=""), strict=True)
+    try:
+        header = next(rows, [])
+        if not header or any(not cell.strip() for cell in header):
+            raise HTTPException(422, "CSV requires a header with named columns")
+        if any(row and len(row) != len(header) for row in rows):
+            raise HTTPException(422, "CSV rows must match the header column count")
+    except csv.Error:
+        raise HTTPException(422, "Malformed CSV") from None
+
+
 class Document(BaseModel):
     id: UUID
     title: str
     version: int
     created_at: datetime
+    media_type: MediaType
     restricted: bool
 
 
 async def read_upload(
     request: Request, _: Annotated[None, Depends(require_editor)]
-) -> str:
-    media_type = request.headers.get("content-type", "").partition(";")[0].strip()
-    if media_type.lower() != "text/plain":
-        raise HTTPException(415, "Expected UTF-8 plain text")
+) -> DocumentUpload:
+    media_type = (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    )
+    if media_type not in ("text/plain", "text/csv"):
+        raise HTTPException(415, "Expected UTF-8 plain text or CSV")
     payload = bytearray()
     async for chunk in request.stream():
         if len(payload) + len(chunk) > MAX_UPLOAD_BYTES:
@@ -71,14 +95,19 @@ async def read_upload(
         raise HTTPException(
             422, "Document must contain nonempty text without null bytes"
         )
-    return content
+    if media_type == "text/csv":
+        validate_csv(content)
+    return DocumentUpload(content=content, media_type=media_type)
 
 
-Upload = Annotated[str, Depends(read_upload)]
+Upload = Annotated[DocumentUpload, Depends(read_upload)]
 UPLOAD_SCHEMA = {
     "requestBody": {
         "required": True,
-        "content": {"text/plain": {"schema": {"type": "string", "format": "binary"}}},
+        "content": {
+            media: {"schema": {"type": "string", "format": "binary"}}
+            for media in ("text/plain", "text/csv")
+        },
     },
 }
 
@@ -89,20 +118,21 @@ def store_version(
     document_id: UUID,
     version: int,
     title: str,
-    content: str,
+    upload: DocumentUpload,
     restricted: bool,
 ) -> Document:
     created_at = session.execute(
         text("""
             INSERT INTO document_versions
-                (organization_id, document_id, version, content)
-            VALUES (:organization, :id, :version, :content) RETURNING created_at
+                (organization_id, document_id, version, content, media_type)
+            VALUES (:organization, :id, :version, :content, :media_type)
+            RETURNING created_at
         """),
         {
             "organization": organization,
             "id": document_id,
             "version": version,
-            "content": content,
+            **upload.model_dump(),
         },
     ).scalar_one()
     return Document(
@@ -111,6 +141,7 @@ def store_version(
         version=version,
         created_at=created_at,
         restricted=restricted,
+        media_type=upload.media_type,
     )
 
 
@@ -157,7 +188,7 @@ def list_documents(
     search = "AND v.search_vector @@ plainto_tsquery('simple', :query)" if q else ""
     rows = session.execute(
         text(f"""
-            SELECT d.id, d.title, v.version, v.created_at, d.restricted
+            SELECT d.id, d.title, v.version, v.created_at, d.restricted, v.media_type
             FROM documents d JOIN document_versions v
                 ON v.organization_id = d.organization_id AND v.document_id = d.id
                    AND v.version = d.current_version
@@ -206,17 +237,21 @@ def append_version(
     )
 
 
-@router.get("/{document_id}/versions/{version}", response_class=PlainTextResponse)
+@router.get(
+    "/{document_id}/versions/{version}",
+    response_class=Response,
+    responses={200: {"content": UPLOAD_SCHEMA["requestBody"]["content"]}},
+)
 def read_version(
     document_id: UUID,
     version: Annotated[int, Path(ge=1, le=2147483647)],
     organization: Tenant,
     session: Database,
     identity: CurrentIdentity,
-) -> PlainTextResponse:
-    content = session.execute(
+) -> Response:
+    row = session.execute(
         text(f"""
-            SELECT v.content FROM document_versions v
+            SELECT v.content, v.media_type FROM document_versions v
             JOIN documents d
                 ON d.organization_id = v.organization_id AND d.id = v.document_id
             WHERE d.organization_id = :organization AND d.id = :id
@@ -229,15 +264,17 @@ def read_version(
             "editor": organization.role in ("owner", "admin"),
             "subject": identity.subject,
         },
-    ).scalar_one_or_none()
-    if content is None:
+    ).one_or_none()
+    if row is None:
         raise HTTPException(404, "Document version not found")
-    return PlainTextResponse(
-        content,
+    extension = "csv" if row.media_type == "text/csv" else "txt"
+    return Response(
+        row.content,
+        media_type=row.media_type,
         headers={
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": 'attachment; filename="document.txt"',
+            "Content-Disposition": f'attachment; filename="document.{extension}"',
         },
     )
 

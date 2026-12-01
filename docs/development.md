@@ -93,16 +93,23 @@ documents. Members can list, search, and download documents they can read.
 | POST `/{document_id}/versions` | Append a version and make it current |
 | GET `/{document_id}/versions/{version}` | Download an immutable version as text |
 
-Send uploads as raw `text/plain` bodies encoded in UTF-8. Each body must contain
-nonblank text without null bytes and is capped at 256 KiB. Search uses PostgreSQL
-full-text matching with the simple dictionary. Earlier versions remain
-downloadable and are excluded from search.
+Send uploads as raw UTF-8 bodies with `Content-Type: text/plain` or
+`Content-Type: text/csv`. Each body must contain nonblank text without null
+bytes and is capped at 256 KiB. CSV uses comma delimiters, a header with named
+columns, and matching column counts on nonblank rows. Quoted fields and an
+optional UTF-8 BOM are supported. CSV is stored and indexed as text. The API
+does not evaluate spreadsheet formulas.
+
+Search uses PostgreSQL full-text matching with the simple dictionary. Each
+version has its own media type. Downloads preserve the original bytes and use
+a matching file extension. Earlier versions remain downloadable and are excluded
+from search. Existing versions remain `text/plain`.
 
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. This increment stores bounded text in
-PostgreSQL. File parsers, retention controls, semantic search, and AI retrieval are future work.
+synthetic documents during development. The API stores bounded text in PostgreSQL. PDF, Word, and Excel workbook
+ingestion, retention controls, semantic search, and AI retrieval are future work.
 
 ### Document access
 

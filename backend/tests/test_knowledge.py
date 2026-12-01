@@ -178,6 +178,46 @@ def test_document_upload_versions_and_tenant_scoping(signed_token):
         )
         assert client.get(f"{versions}/2", headers=bearer(reader)).status_code == 404
 
+        csv_headers = {**headers(owner), "Content-Type": "text/csv; charset=utf-8"}
+        invalid_csv = "region,amount\r\nCentral"
+        assert (
+            client.post(versions, headers=csv_headers, content=invalid_csv).status_code
+            == 422
+        )
+        malformed_csv = 'region,amount\r\n"Central,10'
+        assert (
+            client.post(
+                versions,
+                headers=csv_headers,
+                content=malformed_csv,
+            ).status_code
+            == 422
+        )
+        csv_content = '\ufeffregion,amount\r\n"Central, East",10\r\n'
+        imported = client.post(
+            versions, headers=csv_headers, content=csv_content.encode()
+        )
+        assert imported.status_code == 201
+        assert imported.json()["media_type"] == "text/csv"
+        assert imported.json()["version"] == 3
+        csv_download = client.get(f"{versions}/3", headers=bearer(owner))
+        assert csv_download.headers["content-type"].startswith("text/csv")
+        assert (
+            csv_download.headers["content-disposition"]
+            == 'attachment; filename="document.csv"'
+        )
+        assert csv_download.content == csv_content.encode()
+        assert client.get(f"{versions}/3", headers=bearer(reader)).status_code == 404
+        assert (
+            client.get(f"{docs}?q=Central", headers=bearer(owner)).json()[0]["version"]
+            == 3
+        )
+        assert (
+            client.get(f"{versions}/1", headers=bearer(owner))
+            .headers["content-type"]
+            .startswith("text/plain")
+        )
+
         with app.state.engine.begin() as connection:
             assert (
                 connection.scalar(text("SELECT count(*) FROM document_versions")) == 0

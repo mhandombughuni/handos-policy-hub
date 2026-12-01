@@ -13,5 +13,6 @@
 | 8 | Governed workflows foundation | Internal drafts require an independent authorized reviewer and record one immutable decision |
 | 9 | Public publishing foundation | Independently approved public drafts can be explicitly published and withdrawn through an authorized API |
 | 10 | Document access controls | Editors can restrict documents and grant or revoke member access across search and version downloads |
+| 11 | CSV document ingestion | Validated CSV uploads are searchable and downloadable under existing version and permission rules |
 
 Later milestones expand institutional knowledge, evidence, funding, and scenario modeling and add governed workflows, and public publishing. Sequence those milestones after validating organization workflows. Model subscription entitlements separately from data permissions. Defer payment processing and hosted infrastructure until approved.
