@@ -12,6 +12,8 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from app.answers import OllamaAnswers
+from app.answers import router as answers_router
 from app.auth import TokenVerifier
 from app.config import Settings
 from app.db import build_engine, build_session_factory, check_database
@@ -123,9 +125,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(editorial)
     api.include_router(public)
     api.include_router(semantic_router)
+    api.include_router(answers_router)
     app.state.embeddings = (
         OllamaEmbeddings(str(config.ollama_url), config.ollama_embedding_model)
         if config.ollama_url and config.ollama_embedding_model
+        else None
+    )
+    app.state.answers = (
+        OllamaAnswers(str(config.ollama_url), config.ollama_answer_model)
+        if config.ollama_url and config.ollama_answer_model
         else None
     )
     app.include_router(api)

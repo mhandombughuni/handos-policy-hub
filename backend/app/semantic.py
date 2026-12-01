@@ -142,6 +142,17 @@ def semantic_search(
     provider: Embeddings,
     response: Response,
 ) -> list[Match]:
+    response.headers["Cache-Control"] = "no-store"
+    return retrieve_passages(body, organization, identity, session, provider)
+
+
+def retrieve_passages(
+    body: SearchInput,
+    organization: Tenant,
+    identity: CurrentIdentity,
+    session: Database,
+    provider: OllamaEmbeddings,
+) -> list[Match]:
     vector = embed(provider, [body.query])[0]
     rows = session.execute(
         text(f"""
@@ -163,7 +174,6 @@ def semantic_search(
             "limit": body.limit,
         },
     ).mappings()
-    response.headers["Cache-Control"] = "no-store"
     root = f"/api/v1/organizations/{organization.id}/documents"
     return [
         Match.model_validate(

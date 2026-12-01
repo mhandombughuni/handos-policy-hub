@@ -108,7 +108,7 @@ from search. Existing versions remain `text/plain`.
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. The API stores document content and originals in PostgreSQL. Retention controls and AI-generated answers are future work.
+synthetic documents during development. The API stores document content and originals in PostgreSQL. Retention controls are future work.
 
 ### PDF uploads
 
@@ -192,6 +192,28 @@ accessible passages from current indexed versions using exact cosine distance.
 Older versions and other model indexes are excluded. Uploads and full-text
 search work independently of the embedding service. If the model changes, use
 a new configured model identifier and index the documents again.
+
+### Source-linked answers
+
+Set `OLLAMA_ANSWER_MODEL` to a locally installed model that supports
+[Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs).
+This setting is separate from the embedding model. Keep it blank to leave
+answers disabled. Use the approved Ollama service configured for semantic search.
+
+Members can POST `{"question": "What did the water assessment find?"}` to
+`/api/v1/organizations/{organization_id}/documents/answers`. The endpoint sends
+the question and up to six accessible, indexed passages to the answer model.
+If retrieval finds no passages, it returns an empty claim list without calling
+the answer model.
+
+The response includes the configured model, prompt version, and up to five
+draft claims. Each claim includes a verbatim quote and an authenticated
+download path to the source version. The server checks quote text and passage
+IDs against retrieval results and rechecks document access and versions before
+returning. A matching quote confirms that the cited text exists. Staff still
+need to judge whether the passage supports the claim before using it in a
+consequential decision. The model has no application tools and the endpoint
+does not save answers or publish content.
 
 ## Programs and results indicators
 

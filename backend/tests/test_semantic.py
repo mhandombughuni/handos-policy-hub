@@ -16,11 +16,37 @@ from app.main import create_app
 @pytest.fixture
 def embedding_server(monkeypatch):
     requests = []
+    chats = []
     real_client = httpx2.Client
 
     def respond(request):
-        assert request.url.path == "/api/embed"
         body = json.loads(request.content)
+        if request.url.path == "/api/chat":
+            assert body["stream"] is False
+            assert "tools" not in body
+            prompt = json.loads(body["messages"][1]["content"])
+            chats.append(prompt)
+            first = prompt["passages"][0]["text"]
+            claims = [
+                {
+                    "statement": first,
+                    "passage_id": 1,
+                    "quote": first,
+                }
+            ]
+            if prompt["question"] == "water fake citation":
+                claims[0]["quote"] = "Invented quotation from a different document"
+            if prompt["question"] == "water missing passage":
+                claims[0]["passage_id"] = 6
+            return httpx2.Response(
+                200,
+                json={
+                    "done": True,
+                    "done_reason": "stop",
+                    "message": {"content": json.dumps({"claims": claims})},
+                },
+            )
+        assert request.url.path == "/api/embed"
         requests.append(body["input"])
         assert body["dimensions"] == DIMENSIONS
         assert body["truncate"] is False
@@ -35,8 +61,8 @@ def embedding_server(monkeypatch):
     def client(**kwargs):
         return real_client(transport=httpx2.MockTransport(respond), **kwargs)
 
-    monkeypatch.setattr("app.embeddings.httpx2.Client", client)
-    return requests
+    monkeypatch.setattr("app.ollama.httpx2.Client", client)
+    return requests, chats
 
 
 def test_embedding_client_rejects_wrong_dimensions(embedding_server):
@@ -59,6 +85,7 @@ def test_semantic_search_respects_permissions_and_current_version(
             oidc_jwks_url=f"{ISSUER}/jwks",
             ollama_url="http://localhost:11434",
             ollama_embedding_model="fixture",
+            ollama_answer_model="fixture-answer",
         )
     )
     owner, member, outsider = [f"synthetic-{uuid4()}" for _ in range(3)]
@@ -66,6 +93,7 @@ def test_semantic_search_respects_permissions_and_current_version(
     def auth(subject):
         return {"Authorization": f"Bearer {signed_token(subject)}"}
 
+    embedding_requests, chats = embedding_server
     base = "/api/v1/organizations"
     with TestClient(app) as client:
         org = client.post(base, headers=auth(owner), json={"name": "Test NGO"})
@@ -106,12 +134,12 @@ def test_semantic_search_respects_permissions_and_current_version(
 
         private = create("Water plan", "Water filtration findings", True)
         public = create("School plan", "Classroom attendance", False)
-        assert len(embedding_server) == 2
+        assert len(embedding_requests) == 2
         assert (
             client.post(f"{private}/semantic-index", headers=auth(owner)).status_code
             == 200
         )
-        assert len(embedding_server) == 2
+        assert len(embedding_requests) == 2
         assert (
             client.post(f"{private}/semantic-index", headers=auth(member)).status_code
             == 403
@@ -125,7 +153,7 @@ def test_semantic_search_respects_permissions_and_current_version(
             )
 
         assert search(outsider).status_code == 404
-        assert len(embedding_server) == 2
+        assert len(embedding_requests) == 2
         assert [m["source_path"] for m in search(member).json()] == [
             f"{public}/versions/1"
         ]
@@ -144,6 +172,25 @@ def test_semantic_search_respects_permissions_and_current_version(
         assert (
             client.get(hit["source_path"], headers=auth(member)).text == hit["passage"]
         )
+
+        def answer(subject, question="water"):
+            return client.post(
+                f"{docs}/answers",
+                headers=auth(subject),
+                json={"question": question},
+            )
+
+        assert answer(outsider).status_code == 404
+        assert chats == []
+        result = answer(member)
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        citation = result.json()["claims"][0]["citation"]
+        assert citation["quote"] == "Water filtration findings"
+        assert citation["source_path"] == f"{private}/versions/1"
+        assert answer(member, "water fake citation").status_code == 502
+        assert answer(member, "water missing passage").status_code == 502
+
         assert (
             client.delete(
                 f"{private}/readers",
@@ -171,4 +218,12 @@ def test_semantic_search_respects_permissions_and_current_version(
             client.post(f"{private}/semantic-index", headers=auth(owner)).status_code
             == 200
         )
+        after_revoke = answer(member)
+        assert after_revoke.status_code == 200
+        assert after_revoke.json()["claims"][0]["citation"]["source_path"] == (
+            f"{public}/versions/1"
+        )
+        assert chats[-1]["passages"] == [
+            {"passage_id": 1, "text": "Classroom attendance"}
+        ]
         assert search(owner).json()[0]["source_path"] == f"{private}/versions/2"

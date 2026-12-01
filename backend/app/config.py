@@ -23,3 +23,9 @@ class Settings(BaseSettings):
     ollama_embedding_model: (
         Annotated[str, StringConstraints(min_length=1, max_length=120)] | None
     ) = None
+    ollama_answer_model: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+        ]
+        | None
+    ) = None
