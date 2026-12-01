@@ -14,6 +14,7 @@ from starlette.responses import Response
 from app.auth import TokenVerifier
 from app.config import Settings
 from app.db import build_engine, build_session_factory, check_database
+from app.knowledge import router as knowledge_router
 from app.tenancy import router as organizations_router
 
 logger = logging.getLogger("uvicorn.error")
@@ -103,5 +104,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.token_verifier = TokenVerifier(config)
     api.include_router(organizations_router)
+    api.include_router(knowledge_router)
     app.include_router(api)
     return app

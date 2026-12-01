@@ -1,0 +1,136 @@
+import os
+from uuid import uuid4
+
+import pytest
+from conftest import AUDIENCE, ISSUER
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import text
+
+from app.config import Settings
+from app.main import create_app
+
+
+def test_document_upload_versions_and_tenant_scoping(signed_token):
+    url = os.getenv("HANDOS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("A migrated database and restricted runtime role are required")
+    app = create_app(
+        Settings(
+            database_url=SecretStr(url),
+            oidc_issuer=ISSUER,
+            oidc_audience=AUDIENCE,
+            oidc_jwks_url=f"{ISSUER}/jwks",
+        )
+    )
+    owner, other, reader = [f"synthetic-{uuid4()}" for _ in range(3)]
+
+    def headers(subject):
+        return {
+            "Authorization": f"Bearer {signed_token(subject)}",
+            "Content-Type": "text/plain",
+        }
+
+    def bearer(subject):
+        return {"Authorization": f"Bearer {signed_token(subject)}"}
+
+    root = "/api/v1/organizations"
+    with TestClient(app) as client:
+
+        def register(subject):
+            response = client.post(
+                root, headers=bearer(subject), json={"name": "Test NGO"}
+            )
+            assert response.status_code == 201
+            return response.json()["id"]
+
+        first_id, other_id = register(owner), register(other)
+        invitations = f"{root}/{first_id}/invitations"
+        invite = client.post(
+            invitations, headers=bearer(owner), json={"email": f"{reader}@example.org"}
+        ).json()
+        assert (
+            client.post(
+                f"{invitations}/accept",
+                headers=bearer(reader),
+                json={"token": invite["token"]},
+            ).status_code
+            == 200
+        )
+
+        docs = f"{root}/{first_id}/documents"
+        create = f"{docs}?title=Quarterly%20report"
+        assert (
+            client.post(create, headers=bearer(owner), content="text").status_code
+            == 415
+        )
+        assert (
+            client.post(create, headers=headers(owner), content=b"\xff").status_code
+            == 422
+        )
+        assert (
+            client.post(
+                create, headers=headers(owner), content=b"x" * 262145
+            ).status_code
+            == 413
+        )
+        assert (
+            client.post(create, headers=headers(reader), content="text").status_code
+            == 403
+        )
+
+        created = client.post(
+            create, headers=headers(owner), content="Original irrigation"
+        )
+        assert created.status_code == 201
+        document_id = created.json()["id"]
+        versions = f"{docs}/{document_id}/versions"
+        assert (
+            client.get(f"{docs}?q=irrigation", headers=bearer(reader)).json()[0][
+                "version"
+            ]
+            == 1
+        )
+        updated = client.post(
+            versions, headers=headers(owner), content="Updated nutrition"
+        )
+        assert updated.status_code == 201
+        assert updated.json()["version"] == 2
+        assert client.get(f"{docs}?q=irrigation", headers=bearer(reader)).json() == []
+        assert (
+            client.get(f"{docs}?q=nutrition", headers=bearer(reader)).json()[0][
+                "version"
+            ]
+            == 2
+        )
+        download = client.get(f"{versions}/1", headers=bearer(reader))
+        assert download.text == "Original irrigation"
+        assert download.headers["cache-control"] == "no-store"
+        assert client.get(f"{versions}/1", headers=bearer(other)).status_code == 404
+        other_docs = f"{root}/{other_id}/documents"
+        assert (
+            client.get(f"{other_docs}?q=nutrition", headers=bearer(other)).json() == []
+        )
+        assert (
+            client.post(
+                f"{other_docs}/{document_id}/versions",
+                headers=headers(other),
+                content="other",
+            ).status_code
+            == 404
+        )
+
+        with app.state.engine.begin() as connection:
+            assert (
+                connection.scalar(text("SELECT count(*) FROM document_versions")) == 0
+            )
+            connection.execute(
+                text("""
+                SELECT set_config('handos.organization', :org, true),
+                       set_config('handos.subject', :subject, true)
+            """),
+                {"org": first_id, "subject": other},
+            )
+            assert (
+                connection.scalar(text("SELECT count(*) FROM document_versions")) == 0
+            )

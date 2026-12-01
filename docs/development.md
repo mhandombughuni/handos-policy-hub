@@ -79,3 +79,28 @@ transaction. The invitation endpoint returns the token once. Share it privately
 with the intended recipient. It expires in seven days and is consumed atomically
 with membership creation. Existing roles are preserved when a member redeems
 another invitation.
+
+## Institutional documents
+
+The private document API is under `/api/v1/organizations/{organization_id}/documents`.
+All requests use the organization bearer token flow. Owners and admins upload
+documents, and all organization members can list, search, and download them.
+
+| Method and path relative to the document collection | Behavior |
+| --- | --- |
+| POST `?title=Quarterly%20report` | Create the document and its first version |
+| GET `?q=irrigation&limit=25&offset=0` | List current versions, optionally matching whole terms in their text |
+| POST `/{document_id}/versions` | Append a version and make it current |
+| GET `/{document_id}/versions/{version}` | Download an immutable version as text |
+
+Send uploads as raw `text/plain` bodies encoded in UTF-8. Each body must contain
+nonblank text without null bytes and is capped at 256 KiB. Search uses PostgreSQL
+full-text matching with the simple dictionary. Earlier versions remain
+downloadable and are excluded from search.
+
+The application checks membership and write permissions. PostgreSQL checks the
+active tenant and membership again under the restricted runtime role. Versions
+are added in the same transaction that updates the current version. Use
+synthetic documents during development. This increment stores bounded text in
+PostgreSQL. File parsers, document-specific sharing, retention controls,
+semantic search, and AI retrieval are future work.
