@@ -6,6 +6,7 @@ dependencies = [
     "alembic>=1.16,<2",
     "defusedxml>=0.7.1,<1",
     "fastapi>=0.115,<1",
+    "httpx2>=2.17,<3",
     "openpyxl>=3.1.5,<4",
     "psycopg[binary]>=3.2,<4",
     "PyJWT[crypto]>=2.10,<3",
@@ -16,7 +17,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["httpx2", "pytest", "pytest-cov", "ruff", "mypy"]
+dev = [ "pytest", "pytest-cov", "ruff", "mypy"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

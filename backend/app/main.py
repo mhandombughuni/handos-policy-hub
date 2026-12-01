@@ -15,6 +15,7 @@ from starlette.responses import Response
 from app.auth import TokenVerifier
 from app.config import Settings
 from app.db import build_engine, build_session_factory, check_database
+from app.embeddings import OllamaEmbeddings
 from app.evidence import router as evidence_router
 from app.funding import router as funding_router
 from app.knowledge import router as knowledge_router
@@ -22,6 +23,7 @@ from app.policy import router as policy_router
 from app.publications import editorial, public
 from app.reviews import router as reviews_router
 from app.scenarios import router as scenarios_router
+from app.semantic import router as semantic_router
 from app.tenancy import router as organizations_router
 
 logger = logging.getLogger("uvicorn.error")
@@ -120,5 +122,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(reviews_router)
     api.include_router(editorial)
     api.include_router(public)
+    api.include_router(semantic_router)
+    app.state.embeddings = (
+        OllamaEmbeddings(str(config.ollama_url), config.ollama_embedding_model)
+        if config.ollama_url and config.ollama_embedding_model
+        else None
+    )
     app.include_router(api)
     return app

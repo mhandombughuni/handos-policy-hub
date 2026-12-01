@@ -108,7 +108,7 @@ from search. Existing versions remain `text/plain`.
 The application checks membership and write permissions. PostgreSQL checks the
 active tenant and membership again under the restricted runtime role. Versions
 are added in the same transaction that updates the current version. Use
-synthetic documents during development. The API stores document content and originals in PostgreSQL. Retention controls, semantic search, and AI retrieval are future work.
+synthetic documents during development. The API stores document content and originals in PostgreSQL. Retention controls and AI-generated answers are future work.
 
 ### PDF uploads
 
@@ -170,6 +170,28 @@ Only owners and admins manage grants. Grants persist when a document becomes
 organization-readable again, and take effect when it is restricted. To
 withdraw a grant, remove it explicitly. Downgrading migration 0009 removes
 this feature and restores organization-wide access.
+
+### Semantic search
+
+Set `OLLAMA_URL` to the base URL of an approved locally hosted Ollama instance
+and `OLLAMA_EMBEDDING_MODEL` to an installed, stable model that supports
+768-dimensional embeddings. The API sends document passages and search queries
+to that service. In Compose, the service must be reachable from the API
+container. Leave both settings blank to disable semantic indexing and search.
+The integration uses the [Ollama embedding API](https://docs.ollama.com/api/embed).
+
+- Owners and admins POST to `/{document_id}/semantic-index` to index the current
+  document version. Indexing is explicit for existing documents and after each
+  upload. Repeating the request for the same version and model reuses the index.
+- Members POST `{"query": "water treatment", "limit": 10}` to
+  `/semantic-search`. Results contain matching passages, cosine distance,
+  and an authenticated download path to the exact source version.
+
+Both paths are relative to the organization document collection. The API ranks
+accessible passages from current indexed versions using exact cosine distance.
+Older versions and other model indexes are excluded. Uploads and full-text
+search work independently of the embedding service. If the model changes, use
+a new configured model identifier and index the documents again.
 
 ## Programs and results indicators
 
