@@ -192,3 +192,14 @@ available funding. The totals sum the annual values and gaps, with no surplus
 carry-forward. The endpoint assumes a single currency, unchanged stated costs
 under disruption, and no inflation adjustment or discounting. It calculates
 from the supplied assumptions and does not persist the request or result.
+
+## Human review of drafts
+
+Organization members can submit a `title` and plain-text `content` by POSTing
+to `/api/v1/organizations/{organization_id}/review-drafts`. GET on the collection
+returns paginated summaries. GET on `/{draft_id}` returns the full draft and
+its decision. An owner or admin other than the submitter can POST an
+`outcome` of `approved` or `rejected` and a `reason` to
+`/{draft_id}/decision`. The server records the actor and timestamp. A second
+decision, including a retry after a successful request, receives HTTP 409.
+These are internal reviews of immutable drafts and decisions.
